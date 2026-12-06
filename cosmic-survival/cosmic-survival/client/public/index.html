@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
+  <title>COSMIC FRONTIER</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='40' fill='%23f6c46a'/%3E%3C/svg%3E" />
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #04060b;
+      --panel: rgba(8, 12, 22, 0.78);
+      --panel-border: rgba(90, 160, 220, 0.35);
+      --accent: #5ed2ff;
+      --accent-dim: #2a7ca0;
+      --warn: #ff5a5a;
+      --ok: #52f0a8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: #cfe6ff; font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; }
+    #game { position: fixed; inset: 0; cursor: crosshair; }
+    canvas { display: block; width: 100%; height: 100%; }
+
+    /* Boot screen */
+    #boot {
+      position: fixed; inset: 0; background: radial-gradient(ellipse at center, #0a1222 0%, #000 100%);
+      display: grid; place-items: center; z-index: 100;
+    }
+    #boot .card {
+      background: var(--panel); border: 1px solid var(--panel-border); backdrop-filter: blur(8px);
+      padding: 32px 40px; border-radius: 12px; width: 420px; max-width: 90vw;
+      box-shadow: 0 0 60px rgba(90, 160, 220, 0.15);
+    }
+    #boot h1 {
+      font-size: 28px; letter-spacing: 6px; font-weight: 300; margin-bottom: 4px;
+      background: linear-gradient(90deg, #5ed2ff 0%, #f6c46a 100%);
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+    }
+    #boot .sub { color: #7fa0bf; margin-bottom: 24px; font-size: 12px; letter-spacing: 3px; }
+    #boot label { display: block; font-size: 11px; color: #9fb6cb; letter-spacing: 2px; margin-bottom: 6px; }
+    #boot input {
+      width: 100%; padding: 10px 12px; background: rgba(0,0,0,0.4); border: 1px solid var(--panel-border);
+      color: #cfe6ff; font-size: 15px; border-radius: 6px; outline: none;
+    }
+    #boot input:focus { border-color: var(--accent); }
+    #boot button {
+      margin-top: 18px; width: 100%; padding: 12px; background: linear-gradient(90deg, #2a7ca0, #5ed2ff);
+      border: none; color: #04060b; font-weight: 600; letter-spacing: 3px; font-size: 13px;
+      border-radius: 6px; cursor: pointer; transition: filter .15s;
+    }
+    #boot button:hover { filter: brightness(1.15); }
+    #boot .hint { margin-top: 18px; font-size: 11px; color: #6a8198; line-height: 1.6; }
+
+    /* HUD */
+    #hud { position: fixed; inset: 0; pointer-events: none; z-index: 50; }
+    .panel {
+      background: var(--panel); border: 1px solid var(--panel-border); backdrop-filter: blur(6px);
+      border-radius: 8px; padding: 10px 14px; pointer-events: auto;
+    }
+    #crosshair {
+      position: absolute; top: 50%; left: 50%; width: 40px; height: 40px; transform: translate(-50%, -50%);
+      border: 1px solid rgba(94, 210, 255, 0.5); border-radius: 50%; pointer-events: none;
+    }
+    #crosshair::before, #crosshair::after {
+      content: ''; position: absolute; background: rgba(94, 210, 255, 0.7);
+    }
+    #crosshair::before { left: 50%; top: -6px; width: 1px; height: 6px; transform: translateX(-50%); }
+    #crosshair::after  { top: 50%; left: -6px; height: 1px; width: 6px; transform: translateY(-50%); }
+
+    #stats-top-left { position: absolute; top: 14px; left: 14px; font-size: 12px; min-width: 240px; }
+    #stats-top-left .name { font-size: 16px; letter-spacing: 2px; color: var(--accent); margin-bottom: 6px; }
+    #stats-top-left .row { display: flex; justify-content: space-between; margin: 2px 0; color: #8fa8bf; }
+    #stats-top-left .row b { color: #cfe6ff; font-weight: 500; }
+
+    #resources { position: absolute; bottom: 14px; left: 14px; width: 280px; }
+    #resources .bar { margin-bottom: 8px; }
+    #resources .bar-label { font-size: 10px; letter-spacing: 2px; color: #8fa8bf; margin-bottom: 2px; display: flex; justify-content: space-between; }
+    #resources .bar-track { height: 8px; background: rgba(0,0,0,0.5); border-radius: 2px; overflow: hidden; border: 1px solid rgba(90, 160, 220, 0.2); }
+    #resources .bar-fill { height: 100%; width: 50%; transition: width .2s; }
+    .fill-hull { background: linear-gradient(90deg, #52f0a8, #5ed2ff); }
+    .fill-shield { background: linear-gradient(90deg, #5ed2ff, #a875ff); }
+    .fill-fuel { background: linear-gradient(90deg, #f6c46a, #ff8c42); }
+    .fill-oxy { background: linear-gradient(90deg, #a2e0ff, #ffffff); }
+    .fill-heat { background: linear-gradient(90deg, #ff8c42, #ff5a5a); }
+
+    #stats-top-right { position: absolute; top: 14px; right: 14px; text-align: right; font-size: 12px; min-width: 240px; }
+    #stats-top-right .big { font-size: 22px; color: #f6c46a; letter-spacing: 2px; }
+    #stats-top-right .small { font-size: 11px; color: #8fa8bf; }
+
+    #target-info {
+      position: absolute; top: 50%; right: 30px; transform: translateY(-50%);
+      width: 220px; font-size: 12px; display: none;
+    }
+    #target-info.active { display: block; }
+    #target-info .name { font-size: 14px; color: var(--warn); margin-bottom: 4px; }
+
+    #chat-log {
+      position: absolute; bottom: 150px; left: 14px; width: 420px; max-height: 180px;
+      overflow: hidden; font-size: 12px; pointer-events: none;
+    }
+    #chat-log div { padding: 2px 8px; background: rgba(0,0,0,0.4); margin-top: 2px; border-radius: 3px; }
+    #chat-log .from { color: var(--accent); font-weight: 600; }
+    #chat-input {
+      position: absolute; bottom: 120px; left: 14px; width: 420px; display: none;
+      background: rgba(0,0,0,0.8); border: 1px solid var(--accent); color: #cfe6ff;
+      padding: 8px 12px; font-size: 13px; outline: none; border-radius: 4px; pointer-events: auto;
+    }
+    #chat-input.active { display: block; }
+
+    .controls-hint {
+      position: absolute; bottom: 14px; right: 14px; font-size: 10px; color: #6a8198;
+      line-height: 1.6; letter-spacing: 1px; text-align: right;
+    }
+
+    /* Modal overlays */
+    .modal {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.6); backdrop-filter: blur(4px);
+      display: none; align-items: center; justify-content: center; z-index: 80;
+    }
+    .modal.active { display: flex; }
+    .modal-card {
+      background: var(--panel); border: 1px solid var(--panel-border); border-radius: 10px;
+      padding: 24px; width: 760px; max-width: 94vw; max-height: 88vh; overflow-y: auto;
+    }
+    .modal-card h2 { font-size: 18px; letter-spacing: 3px; color: var(--accent); margin-bottom: 14px; }
+    .modal-card .close { float: right; cursor: pointer; color: #8fa8bf; font-size: 14px; }
+    .modal-card .close:hover { color: #fff; }
+
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 6px 8px; text-align: left; border-bottom: 1px solid rgba(90, 160, 220, 0.12); }
+    th { color: #8fa8bf; font-weight: 500; letter-spacing: 1px; font-size: 11px; }
+    td button {
+      background: rgba(94, 210, 255, 0.15); border: 1px solid var(--accent-dim); color: var(--accent);
+      padding: 3px 8px; border-radius: 3px; cursor: pointer; font-size: 11px; margin-right: 4px;
+    }
+    td button:hover { background: rgba(94, 210, 255, 0.3); }
+    td button:disabled { opacity: 0.3; cursor: not-allowed; }
+
+    /* Galaxy map */
+    #map-canvas { width: 100%; height: 500px; background: #04060b; border: 1px solid var(--panel-border); border-radius: 6px; }
+
+    /* Loading */
+    #loading {
+      position: fixed; inset: 0; display: grid; place-items: center; background: #04060b;
+      color: #5ed2ff; font-size: 12px; letter-spacing: 3px; z-index: 90;
+    }
+    #loading.hidden { display: none; }
+
+    /* Dead screen */
+    #dead {
+      position: fixed; inset: 0; background: radial-gradient(ellipse, rgba(200,30,30,0.3), rgba(0,0,0,0.9));
+      display: none; align-items: center; justify-content: center; z-index: 90; flex-direction: column;
+    }
+    #dead.active { display: flex; }
+    #dead h1 { font-size: 56px; letter-spacing: 12px; color: #ff5a5a; margin-bottom: 20px; }
+    #dead p { color: #cfe6ff; margin-bottom: 30px; }
+    #dead button {
+      padding: 12px 30px; background: #ff5a5a; border: none; color: #fff; font-weight: 600;
+      letter-spacing: 3px; cursor: pointer; border-radius: 6px; font-size: 13px;
+    }
+
+    /* Quality selector toast */
+    #quality-toast {
+      position: fixed; top: 60px; left: 50%; transform: translateX(-50%);
+      background: var(--panel); border: 1px solid var(--accent); padding: 12px 24px; border-radius: 6px;
+      z-index: 70; opacity: 0; transition: opacity .3s; pointer-events: none;
+      letter-spacing: 3px; font-size: 12px; color: var(--accent);
+    }
+    #quality-toast.show { opacity: 1; }
+
+    /* Compass */
+    #compass {
+      position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%);
+      width: 400px; height: 20px; border: 1px solid var(--panel-border); border-radius: 10px;
+      background: rgba(0,0,0,0.5); overflow: hidden; pointer-events: none;
+    }
+    #compass-strip { height: 100%; display: flex; align-items: center; font-size: 11px; color: #8fa8bf; letter-spacing: 2px; }
+  </style>
+</head>
+<body>
+
+  <div id="boot">
+    <div class="card">
+      <h1>COSMIC FRONTIER</h1>
+      <div class="sub">A MULTIPLAYER SPACE SANDBOX</div>
+      <label for="pilotName">PILOT NAME</label>
+      <input id="pilotName" maxlength="24" placeholder="e.g. Nebula-7" />
+      <button id="connectBtn">LAUNCH</button>
+      <div class="hint">
+        A 56-system galaxy awaits. Mine, trade, fight, warp, survive. Other pilots<br/>
+        on this server share the same universe. Your progress saves automatically.<br/><br/>
+        Press <b>5</b> after launch for GODLIKE graphics (eat your GPU).
+      </div>
+    </div>
+  </div>
+
+  <div id="loading" class="hidden">ENTERING SYSTEM&hellip;</div>
+
+  <div id="dead">
+    <h1>DESTROYED</h1>
+    <p>Your ship was reduced to vapor. You lose 20% credits and all cargo.</p>
+    <button id="respawnBtn">RESPAWN</button>
+  </div>
+
+  <div id="game"></div>
+
+  <div id="hud">
+    <div id="crosshair"></div>
+
+    <div id="stats-top-left" class="panel">
+      <div class="name" id="hud-system">—</div>
+      <div class="row"><span>SHIP</span><b id="hud-ship">Hummingbird</b></div>
+      <div class="row"><span>SPEED</span><b id="hud-speed">0 m/s</b></div>
+      <div class="row"><span>POSITION</span><b id="hud-pos">0, 0, 0</b></div>
+      <div class="row"><span>PILOTS HERE</span><b id="hud-pilots">1</b></div>
+    </div>
+
+    <div id="stats-top-right" class="panel">
+      <div class="big" id="hud-credits">500 ¢</div>
+      <div class="small" id="hud-cargo">Cargo 0 / 40</div>
+      <div class="small" id="hud-status">—</div>
+    </div>
+
+    <div id="resources" class="panel">
+      <div class="bar">
+        <div class="bar-label"><span>HULL</span><span id="lbl-hull">100</span></div>
+        <div class="bar-track"><div id="bar-hull" class="bar-fill fill-hull"></div></div>
+      </div>
+      <div class="bar">
+        <div class="bar-label"><span>SHIELD</span><span id="lbl-shield">60</span></div>
+        <div class="bar-track"><div id="bar-shield" class="bar-fill fill-shield"></div></div>
+      </div>
+      <div class="bar">
+        <div class="bar-label"><span>FUEL</span><span id="lbl-fuel">500</span></div>
+        <div class="bar-track"><div id="bar-fuel" class="bar-fill fill-fuel"></div></div>
+      </div>
+      <div class="bar">
+        <div class="bar-label"><span>OXYGEN</span><span id="lbl-oxy">1200</span></div>
+        <div class="bar-track"><div id="bar-oxy" class="bar-fill fill-oxy"></div></div>
+      </div>
+      <div class="bar">
+        <div class="bar-label"><span>HEAT</span><span id="lbl-heat">0</span></div>
+        <div class="bar-track"><div id="bar-heat" class="bar-fill fill-heat"></div></div>
+      </div>
+    </div>
+
+    <div id="target-info" class="panel">
+      <div class="name" id="tgt-name">—</div>
+      <div class="row">Distance: <b id="tgt-dist">0 m</b></div>
+      <div class="row">Hull: <b id="tgt-hull">—</b></div>
+    </div>
+
+    <div id="chat-log"></div>
+    <input id="chat-input" maxlength="200" />
+
+    <div id="compass"><div id="compass-strip"></div></div>
+
+    <div class="controls-hint">
+      WASD throttle+yaw · QE roll · mouse look · SHIFT boost · SPACE fire · F missile · R mine<br/>
+      T target · M map · B market · J warp · 1-5 graphics · ENTER chat · ESC close
+    </div>
+  </div>
+
+  <div id="map-modal" class="modal">
+    <div class="modal-card">
+      <span class="close" data-close>CLOSE [M]</span>
+      <h2>GALAXY MAP</h2>
+      <canvas id="map-canvas"></canvas>
+      <div id="map-info" style="margin-top: 10px; font-size: 12px; color: #8fa8bf;">
+        Click a connected system (highlighted) to warp. You must be docked.
+      </div>
+    </div>
+  </div>
+
+  <div id="market-modal" class="modal">
+    <div class="modal-card">
+      <span class="close" data-close>CLOSE [B]</span>
+      <h2 id="market-title">STATION</h2>
+      <div style="display: flex; gap: 20px; margin-bottom: 14px;">
+        <button id="refuelBtn" class="action-btn">REFUEL + O₂</button>
+        <button id="repairBtn" class="action-btn">REPAIR HULL</button>
+      </div>
+      <h3 style="color: #8fa8bf; font-size: 12px; letter-spacing: 2px; margin: 12px 0 6px;">CARGO MARKET</h3>
+      <table id="market-table">
+        <thead><tr><th>Ore</th><th>Buy</th><th>Sell</th><th>Stock</th><th>You have</th><th>Actions</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <h3 style="color: #8fa8bf; font-size: 12px; letter-spacing: 2px; margin: 18px 0 6px;">SHIPYARD</h3>
+      <table id="shipyard-table">
+        <thead><tr><th>Ship</th><th>Hull</th><th>Cargo</th><th>Speed</th><th>Price</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <h3 style="color: #8fa8bf; font-size: 12px; letter-spacing: 2px; margin: 18px 0 6px;">WEAPONS</h3>
+      <table id="weapons-table">
+        <thead><tr><th>Weapon</th><th>Damage</th><th>Rate</th><th>Range</th><th>Price</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div id="quality-toast">ULTRA</div>
+
+  <!-- three.js via importmap -->
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "/vendor/three/build/three.module.js",
+      "three/addons/": "/vendor/three/examples/jsm/"
+    }
+  }
+  </script>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
