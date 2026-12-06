@@ -2,6 +2,7 @@
 import { SHIPS, DRAIN, WEAPONS, STATION, NET } from '../shared/constants.js';
 import { loadPlayer, savePlayer } from './persistence.js';
 import { beltsForSystem } from './asteroid-field.js';
+import { terrainHeight, surfaceGravity, isLandable, SURFACE_EXTENT } from '../shared/terrain.js';
 
 export function createPlayer(id, name, galaxy) {
   const saved = loadPlayer(name);
@@ -41,6 +42,11 @@ export function createPlayer(id, name, galaxy) {
       missileLockT: 0,
       warpTarget: null,
       warpProgress: 0,
+      // --- planetary surface ---
+      landedOn: saved?.state?.landedOn || null,   // planet id, or null when in space
+      surfacePos: saved?.state?.surfacePos || [0, 0, 0],
+      surfaceYaw: 0,
+      shipLandingPos: [0, 0, 0],                  // where the ship is parked
     },
     input: {
       throttle: 0,
@@ -111,6 +117,9 @@ export function stepPlayerPhysics(player, dt, system) {
   const stats = shipStats(player);
   const s = player.state;
   if (!player.alive) return;
+  // While standing on a planet the ship is parked; surface movement is handled
+  // by applySurfaceMove() from client input instead.
+  if (s.landedOn) { s.vel[0] = 0; s.vel[1] = 0; s.vel[2] = 0; return; }
   if (s.dockedAt) {
     // Decay velocity to zero when docked.
     s.vel[0] *= 0.9; s.vel[1] *= 0.9; s.vel[2] *= 0.9;
@@ -179,10 +188,101 @@ export function stepPlayerPhysics(player, dt, system) {
   }
 }
 
+/**
+ * Accept a surface position from the client, clamped to the walkable area and
+ * snapped to the shared terrain height. Walking is slow enough that trusting
+ * the client's lateral movement is not worth the complexity of full
+ * server-side locomotion, but height and bounds are enforced here so nobody
+ * floats or walks off the map.
+ */
+export function applySurfaceMove(player, planet, pos, yaw) {
+  const s = player.state;
+  if (!s.landedOn || !planet) return;
+  const x = Math.max(-SURFACE_EXTENT, Math.min(SURFACE_EXTENT, +pos[0] || 0));
+  const z = Math.max(-SURFACE_EXTENT, Math.min(SURFACE_EXTENT, +pos[2] || 0));
+  const ground = terrainHeight(x, z, planet.seed, planet.biome);
+  const y = +pos[1] || 0;
+  // Allow being above ground (jumping) but never below it.
+  s.surfacePos = [x, Math.max(ground, Math.min(ground + 60, y)), z];
+  s.surfaceYaw = +yaw || 0;
+}
+
+export function tryLand(player, planet) {
+  const s = player.state;
+  if (!player.alive) return { ok: false, reason: 'You are destroyed.' };
+  if (s.landedOn) return { ok: false, reason: 'Already landed.' };
+  if (s.dockedAt) return { ok: false, reason: 'Undock from the station first.' };
+  if (!planet) return { ok: false, reason: 'No planet in range.' };
+  if (!isLandable(planet)) {
+    return { ok: false, reason: `${planet.biome === 'gas' ? 'Gas giant' : 'That body'} has no solid surface.` };
+  }
+  // Must be near the planet and not screaming past it.
+  const dx = s.pos[0] - planet.pos[0];
+  const dy = s.pos[1] - planet.pos[1];
+  const dz = s.pos[2] - planet.pos[2];
+  const dist = Math.hypot(dx, dy, dz);
+  if (dist > planet.radius + LANDING_ALTITUDE) {
+    return { ok: false, reason: 'Too far from the planet to land.' };
+  }
+  const speed = Math.hypot(s.vel[0], s.vel[1], s.vel[2]);
+  if (speed > LANDING_SPEED) {
+    return { ok: false, reason: `Slow to under ${LANDING_SPEED} m/s to land (you are at ${Math.round(speed)}).` };
+  }
+
+  // Remember where we were so takeoff puts us back in a sensible orbit.
+  s.orbitReturnPos = [
+    planet.pos[0] + (dx / (dist || 1)) * (planet.radius + 420),
+    planet.pos[1] + (dy / (dist || 1)) * (planet.radius + 420),
+    planet.pos[2] + (dz / (dist || 1)) * (planet.radius + 420),
+  ];
+  s.landedOn = planet.id;
+  s.landedAtmosphere = !!planet.atmosphere;
+  s.vel = [0, 0, 0];
+  const ground = terrainHeight(0, 0, planet.seed, planet.biome);
+  s.surfacePos = [0, ground, 0];
+  s.shipLandingPos = [0, ground, 0];
+  s.surfaceYaw = 0;
+  return { ok: true };
+}
+
+export function tryTakeoff(player, planet) {
+  const s = player.state;
+  if (!s.landedOn) return { ok: false, reason: 'Not landed.' };
+  // Must be near the parked ship to board it.
+  const dx = s.surfacePos[0] - s.shipLandingPos[0];
+  const dz = s.surfacePos[2] - s.shipLandingPos[2];
+  if (Math.hypot(dx, dz) > 45) {
+    return { ok: false, reason: 'Walk back to your ship to take off.' };
+  }
+  s.landedOn = null;
+  s.pos = s.orbitReturnPos
+    ? [...s.orbitReturnPos]
+    : [planet.pos[0], planet.pos[1] + planet.radius + 420, planet.pos[2]];
+  s.vel = [0, 0, 0];
+  return { ok: true };
+}
+
+export const LANDING_ALTITUDE = 900;   // metres above the surface you may land from
+export const LANDING_SPEED = 60;       // max approach speed
+
 export function stepSurvival(player, dt) {
   const stats = shipStats(player);
   const s = player.state;
   if (!player.alive) return;
+
+  // On a planet surface, outside the ship: oxygen goes much faster. A thin
+  // atmosphere helps a little; a vacuum does not.
+  if (s.landedOn) {
+    const planetHasAir = s.landedAtmosphere;
+    const rate = planetHasAir ? 1.6 : 3.2;
+    s.oxygen = Math.max(0, s.oxygen - DRAIN.oxygen * rate * dt);
+    s.heat = Math.max(0, s.heat - DRAIN.heatDissipate * dt);
+    s.shield = Math.min(stats.maxShield, s.shield + stats.shieldRegen * 0.5 * dt);
+    if (s.oxygen <= 0) s.hull = Math.max(0, s.hull - 4 * dt);
+    if (s.hull <= 0) player.alive = false;
+    return;
+  }
+
   if (s.dockedAt) {
     // Docked: oxygen and fuel do not drain, hull slowly recovers.
     s.hull = Math.min(stats.maxHull, s.hull + 4 * dt);
@@ -232,6 +332,8 @@ export function respawn(player, galaxy) {
   player.state.dockedAt = null;
   player.state.warpTarget = null;
   player.state.warpProgress = 0;
+  player.state.landedOn = null;
+  player.state.surfacePos = [0, 0, 0];
   // Death penalty: lose cargo and 20% of credits.
   player.cargo = {};
   player.credits = Math.floor(player.credits * 0.8);
@@ -255,6 +357,8 @@ export function trySave(player) {
       shield: player.state.shield,
       fuel: player.state.fuel,
       oxygen: player.state.oxygen,
+      landedOn: player.state.landedOn,
+      surfacePos: player.state.surfacePos,
     },
   };
   try {
@@ -266,6 +370,7 @@ export function trySave(player) {
 
 export function clampDockingWindow(player, galaxy) {
   // If close enough and slow enough to a station, auto-dock.
+  if (player.state.landedOn) return;   // can't dock while standing on a planet
   const sys = galaxy.systems.find((s) => s.id === player.state.systemId);
   if (!sys) return;
   const vx = player.state.vel[0], vy = player.state.vel[1], vz = player.state.vel[2];

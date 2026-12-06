@@ -11,7 +11,10 @@ import { saveWorld } from './persistence.js';
 import {
   createPlayer, applyInput, stepPlayerPhysics, stepSurvival,
   shipStats, respawn, trySave, clampDockingWindow,
+  applySurfaceMove, tryLand, tryTakeoff, LANDING_ALTITUDE, LANDING_SPEED,
 } from './players.js';
+import { serializeSurface, harvestDeposit, regenDeposits, surfaceFor } from './surface.js';
+import { isLandable } from '../shared/terrain.js';
 import {
   createCombatState, fireWeapon, stepCombat, snapshotProjectiles, flushHits,
 } from './combat.js';
@@ -175,6 +178,22 @@ wss.on('connection', (ws) => {
       case 'mine':
         tryMine(player, msg);
         break;
+      case 'land':
+        doLand(player, msg.planetId);
+        break;
+      case 'takeoff':
+        doTakeoff(player);
+        break;
+      case 'surfaceMove':
+        {
+          const sys = findSystem(galaxy, player.state.systemId);
+          const planet = sys?.planets.find((p) => p.id === player.state.landedOn);
+          if (planet) applySurfaceMove(player, planet, msg.pos || [0, 0, 0], msg.yaw);
+        }
+        break;
+      case 'harvest':
+        doHarvest(player, msg.depositId);
+        break;
       case 'chat':
         tryChat(player, String(msg.text || ''));
         break;
@@ -230,6 +249,9 @@ function serializePlayer(p, includePrivate = false) {
     docked: !!p.state.dockedAt,
     warping: !!p.state.warpTarget,
     alive: p.alive,
+    landedOn: p.state.landedOn || null,
+    surfacePos: p.state.surfacePos,
+    surfaceYaw: p.state.surfaceYaw,
   };
   if (includePrivate) {
     base.credits = p.credits;
@@ -477,6 +499,77 @@ function tryMine(player, msg) {
   });
 }
 
+function doLand(player, planetId) {
+  const sys = findSystem(galaxy, player.state.systemId);
+  if (!sys) return;
+  let planet = sys.planets.find((p) => p.id === planetId);
+  // If the client didn't name one, pick the nearest landable planet in range.
+  if (!planet) planet = nearestLandablePlanet(player, sys);
+  const result = tryLand(player, planet);
+  if (!result.ok) {
+    send(player.socket, { type: 'landDenied', reason: result.reason });
+    return;
+  }
+  broadcastToSystem(sys.id, { type: 'playerLeave', id: player.id }, player.id);
+  send(player.socket, {
+    type: 'landed',
+    surface: serializeSurface(planet),
+    planet,
+    self: serializePlayer(player, true),
+  });
+}
+
+function doTakeoff(player) {
+  const sys = findSystem(galaxy, player.state.systemId);
+  const planet = sys?.planets.find((p) => p.id === player.state.landedOn);
+  const result = tryTakeoff(player, planet);
+  if (!result.ok) {
+    send(player.socket, { type: 'takeoffDenied', reason: result.reason });
+    return;
+  }
+  send(player.socket, { type: 'tookOff', self: serializePlayer(player, true) });
+  broadcastToSystem(sys.id, { type: 'playerJoin', player: serializePlayer(player) }, player.id);
+}
+
+function doHarvest(player, depositId) {
+  const sys = findSystem(galaxy, player.state.systemId);
+  const planet = sys?.planets.find((p) => p.id === player.state.landedOn);
+  if (!planet) return;
+  const stats = shipStats(player);
+  const used = Object.values(player.cargo).reduce((a, b) => a + b, 0);
+  if (used >= stats.cargo) {
+    send(player.socket, { type: 'mineDenied', reason: 'Cargo full.' });
+    return;
+  }
+  const ore = harvestDeposit(planet, depositId, player.state.surfacePos);
+  if (!ore) {
+    send(player.socket, { type: 'mineDenied', reason: 'Nothing to harvest there.' });
+    return;
+  }
+  player.cargo[ore] = (player.cargo[ore] || 0) + 1;
+  const dep = surfaceFor(planet).deposits.find((d) => d.id === depositId);
+  send(player.socket, {
+    type: 'harvested',
+    ore, qty: 1, depositId,
+    remaining: dep ? dep.remaining : 0,
+    cargo: player.cargo,
+  });
+}
+
+function nearestLandablePlanet(player, sys) {
+  let best = null; let bestD = Infinity;
+  for (const p of sys.planets) {
+    if (!isLandable(p)) continue;
+    const d = Math.hypot(
+      player.state.pos[0] - p.pos[0],
+      player.state.pos[1] - p.pos[1],
+      player.state.pos[2] - p.pos[2],
+    );
+    if (d < bestD) { bestD = d; best = p; }
+  }
+  return best;
+}
+
 function tryChat(player, text) {
   text = text.slice(0, NET.MAX_CHAT_LEN);
   if (!text.trim()) return;
@@ -540,19 +633,23 @@ setInterval(() => {
   }
 
   tickMarkets(galaxy);
+  regenDeposits();
 
   for (const p of players.values()) trySave(p);
 }, 1000 / TICK_RATE);
 
 // Snapshots
 setInterval(() => {
-  // Group players by system for efficient broadcast.
+  // Group by system AND by which planet surface you're on, so people walking
+  // on a planet see each other rather than the ships in orbit above them.
   const bySystem = new Map();
   for (const p of players.values()) {
-    if (!bySystem.has(p.state.systemId)) bySystem.set(p.state.systemId, []);
-    bySystem.get(p.state.systemId).push(p);
+    const key = `${p.state.systemId}|${p.state.landedOn || 'space'}`;
+    if (!bySystem.has(key)) bySystem.set(key, []);
+    bySystem.get(key).push(p);
   }
-  for (const [systemId, list] of bySystem) {
+  for (const [key, list] of bySystem) {
+    const systemId = key.split('|')[0];
     const combat = combatFor(systemId);
     const snapshot = {
       type: 'snap',

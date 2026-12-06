@@ -9,7 +9,10 @@ import { MapUI } from './ui/map.js';
 import { MarketUI } from './ui/market.js';
 import { ChatUI } from './ui/chat.js';
 import { ShipController } from './game/ship.js';
+import { SurfaceScene } from './render/surface-scene.js';
+import { Avatar } from './game/avatar.js';
 import { QUALITY_PRESETS, setQuality } from './render/quality.js';
+import { isLandable } from '../../shared/terrain.js';
 
 const bootEl = document.getElementById('boot');
 const loadingEl = document.getElementById('loading');
@@ -34,6 +37,12 @@ const state = {
   chatUI: null,
   running: false,
   quality: 'ULTRA',
+  // 'space' when flying, 'surface' when standing on a planet.
+  mode: 'space',
+  avatar: null,
+  spaceScene: null,
+  surfaceScene: null,
+  landTarget: null,
 };
 
 document.getElementById('connectBtn').addEventListener('click', () => {
@@ -68,6 +77,22 @@ async function start(name) {
   state.marketUI = new MarketUI(state);
   state.chatUI = new ChatUI(state);
   state.ship = new ShipController(state);
+  state.avatar = new Avatar(state);
+
+  // L = land / take off.  E = harvest a deposit while on foot.
+  window.addEventListener('keydown', (e) => {
+    if (document.activeElement?.tagName === 'INPUT') return;
+    if (e.code === 'KeyL') {
+      if (state.mode === 'surface') state.net.send({ type: 'takeoff' });
+      else if (state.landTarget) state.net.send({ type: 'land', planetId: state.landTarget.id });
+      else state.chatUI.systemMessage('No landable planet in range.');
+    }
+    if (e.code === 'KeyE' && state.mode === 'surface') {
+      const dep = state.surfaceScene?.nearestDeposit(state.avatar.pos);
+      if (dep) state.net.send({ type: 'harvest', depositId: dep.id });
+      else state.chatUI.systemMessage('Nothing close enough to harvest.');
+    }
+  });
 
   state.net = new NetClient({
     onMessage: handleMessage,
@@ -147,7 +172,21 @@ function handleMessage(msg) {
     case 'warpDenied':
     case 'tradeDenied':
     case 'mineDenied':
+    case 'landDenied':
+    case 'takeoffDenied':
       state.chatUI.systemMessage(msg.reason || 'Denied.');
+      break;
+    case 'landed':
+      enterSurface(msg);
+      break;
+    case 'tookOff':
+      leaveSurface(msg);
+      break;
+    case 'harvested':
+      state.self = state.self ? { ...state.self, cargo: msg.cargo } : state.self;
+      state.surfaceScene?.markDepositMined(msg.depositId, msg.remaining);
+      state.chatUI.systemMessage(`Harvested 1 ${state.constants.ORES[msg.ore]?.name || msg.ore}.`);
+      state.hud.refresh();
       break;
     case 'tradeOk':
       state.self = msg.self;
@@ -170,6 +209,48 @@ function handleMessage(msg) {
       state.chatUI.push(msg.from, msg.text);
       break;
   }
+}
+
+function enterSurface(msg) {
+  state.self = msg.self;
+  loadingEl.classList.remove('hidden');
+  loadingEl.textContent = `DESCENDING TO ${(msg.planet.biome || 'SURFACE').toUpperCase()} WORLD`;
+  // Keep the space scene around so takeoff is instant.
+  state.spaceScene = state.scene;
+  setTimeout(() => {
+    const sys = findSystem(state.self.systemId);
+    state.surfaceScene = new SurfaceScene(state.renderer, { ...msg, self: state.self }, sys, state.constants);
+    state.scene = state.surfaceScene;
+    state.mode = 'surface';
+    state.avatar.enter(state.surfaceScene.terrain, msg.planet, state.self.surfacePos || [0, 0, 0]);
+    setQuality(state.quality, state.renderer, state.scene);
+    state.renderer.camera._init = false;
+    loadingEl.classList.add('hidden');
+    state.chatUI.systemMessage(`Landed. WASD to walk, SHIFT sprint, SPACE jump, E harvest, L to board your ship.`);
+    state.hud.refresh();
+  }, 900);
+}
+
+function leaveSurface(msg) {
+  state.self = msg.self;
+  loadingEl.classList.remove('hidden');
+  loadingEl.textContent = 'LAUNCHING TO ORBIT';
+  setTimeout(() => {
+    state.surfaceScene?.dispose();
+    state.surfaceScene = null;
+    // Rebuild the system scene (the old one may be stale after a long stay).
+    state.scene?.dispose?.();
+    state.scene = new SystemScene(state.renderer, findSystem(state.self.systemId), state.constants);
+    state.spaceScene = state.scene;
+    state.mode = 'space';
+    state.players.clear();
+    state.projectiles.clear();
+    state.ship.initSelf(state.self);
+    state.renderer.camera._init = false;
+    setQuality(state.quality, state.renderer, state.scene);
+    loadingEl.classList.add('hidden');
+    state.hud.refresh();
+  }, 900);
 }
 
 function playerName(id) {
@@ -200,13 +281,61 @@ function loop(now) {
 
   if (state.running && state.scene && state.self) {
     state.input.update();
-    state.ship.update(dt);
-    state.scene.update(dt, state.ship, state.players, state.projectiles);
+    if (state.mode === 'surface') {
+      state.avatar.update(dt, state.input);
+      state.scene.update(dt, state.avatar, state.players);
+    } else {
+      state.ship.update(dt);
+      state.scene.update(dt, state.ship, state.players, state.projectiles);
+      updateLandTarget();
+    }
     state.renderer.render(state.scene);
     state.hud.tick(dt);
+    updatePrompt();
   }
 
   requestAnimationFrame(loop);
+}
+
+// Which planet, if any, we are close enough and slow enough to land on.
+const LANDING_ALTITUDE = 900;
+const LANDING_SPEED = 60;
+
+function updateLandTarget() {
+  const sys = findSystem(state.self.systemId);
+  if (!sys) { state.landTarget = null; return; }
+  const p = state.ship.state.pos;
+  let best = null; let bestD = Infinity;
+  for (const planet of sys.planets) {
+    if (!isLandable(planet)) continue;
+    const d = Math.hypot(p.x - planet.pos[0], p.y - planet.pos[1], p.z - planet.pos[2]);
+    if (d < planet.radius + LANDING_ALTITUDE && d < bestD) { bestD = d; best = planet; }
+  }
+  state.landTarget = best;
+  state.landTargetDist = bestD;
+}
+
+// Contextual prompt at the bottom of the screen.
+function updatePrompt() {
+  const el = document.getElementById('prompt');
+  if (!el) return;
+  let text = '';
+  if (state.mode === 'surface') {
+    const dep = state.surfaceScene?.nearestDeposit(state.avatar.pos);
+    const shipDist = state.surfaceScene?.distanceToShip(state.avatar.pos) ?? 999;
+    if (dep) text = `[E] HARVEST ${state.constants.ORES[dep.ore]?.name || dep.ore} &nbsp;·&nbsp; ${dep.remaining} left`;
+    else if (shipDist < 45) text = '[L] BOARD SHIP AND LAUNCH';
+    else text = `SHIP ${Math.round(shipDist)} m &nbsp;·&nbsp; follow the blue beacon`;
+  } else if (state.landTarget) {
+    const speed = state.ship.state.vel.length();
+    if (speed > LANDING_SPEED) {
+      text = `${state.landTarget.biome.toUpperCase()} WORLD IN RANGE &nbsp;·&nbsp; slow to ${LANDING_SPEED} m/s to land (${Math.round(speed)})`;
+    } else {
+      text = `[L] LAND ON ${state.landTarget.biome.toUpperCase()} WORLD`;
+    }
+  }
+  el.innerHTML = text;
+  el.style.opacity = text ? '1' : '0';
 }
 
 function showToast(text, prefix = '') {

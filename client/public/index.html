@@ -95,13 +95,14 @@
     #target-info .name { font-size: 14px; color: var(--warn); margin-bottom: 4px; }
 
     #chat-log {
-      position: absolute; bottom: 150px; left: 14px; width: 420px; max-height: 180px;
+      /* Clears the resource panel below it (which is ~190px tall with 5 bars). */
+      position: absolute; bottom: 240px; left: 14px; width: 420px; max-height: 170px;
       overflow: hidden; font-size: 12px; pointer-events: none;
     }
     #chat-log div { padding: 2px 8px; background: rgba(0,0,0,0.4); margin-top: 2px; border-radius: 3px; }
     #chat-log .from { color: var(--accent); font-weight: 600; }
     #chat-input {
-      position: absolute; bottom: 120px; left: 14px; width: 420px; display: none;
+      position: absolute; bottom: 212px; left: 14px; width: 420px; display: none;
       background: rgba(0,0,0,0.8); border: 1px solid var(--accent); color: #cfe6ff;
       padding: 8px 12px; font-size: 13px; outline: none; border-radius: 4px; pointer-events: auto;
     }
@@ -167,6 +168,15 @@
       letter-spacing: 3px; font-size: 12px; color: var(--accent);
     }
     #quality-toast.show { opacity: 1; }
+
+    /* Contextual action prompt */
+    #prompt {
+      position: absolute; bottom: 48px; left: 50%; transform: translateX(-50%);
+      background: rgba(8, 12, 22, 0.82); border: 1px solid var(--accent);
+      padding: 9px 20px; border-radius: 6px; font-size: 13px; letter-spacing: 2px;
+      color: var(--accent); pointer-events: none; opacity: 0; transition: opacity .2s;
+      white-space: nowrap; box-shadow: 0 0 24px rgba(94, 210, 255, 0.18);
+    }
 
     /* Compass */
     #compass {
@@ -256,10 +266,12 @@
 
     <div id="compass"><div id="compass-strip"></div></div>
 
+    <div id="prompt"></div>
+
     <div class="controls-hint">
       W/S throttle · A/D yaw · QE roll · X cut throttle · mouse look · SHIFT boost<br/>
       SPACE fire · F missile · R mine · T target · M map · B market · J warp<br/>
-      Z flight assist · SHIFT+Y invert yaw · SHIFT+P invert pitch · 1-5 graphics · ENTER chat
+      L land / take off · E harvest (on foot) · Z flight assist · 1-5 graphics · ENTER chat
     </div>
   </div>
 

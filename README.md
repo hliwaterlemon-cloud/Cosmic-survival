@@ -59,9 +59,52 @@ for internet multiplayer.
 | `Enter`       | Chat                                   |
 | `Esc`         | Close any window                       |
 | `1-5`         | Graphics preset (potato → godlike)     |
+| `L`           | Land on a planet / board ship and launch |
 | `Z`           | Toggle flight assist                   |
 | `Shift+Y`     | Invert yaw                             |
 | `Shift+P`     | Invert pitch                           |
+
+### On foot (planetary surface)
+
+| Key           | Action                                 |
+|---------------|----------------------------------------|
+| `W A S D`     | Walk                                   |
+| Mouse         | Look                                   |
+| `Shift`       | Sprint                                 |
+| `Space`       | Jump                                   |
+| `E`           | Harvest a mineral deposit              |
+| `L`           | Board your ship and launch (stand near it) |
+
+## Planetary landing
+
+Fly within ~900 m of a solid planet and slow to under 60 m/s — a prompt
+appears. Press `L` to set down.
+
+On the surface you can walk, sprint and jump across procedurally generated
+terrain that matches the biome you saw from orbit. Gravity scales with the
+planet's radius, so small worlds are floaty and large ones heavy. Roughly 90
+mineral deposits are scattered across each world; walk up to one and press `E`
+to harvest it straight into your cargo hold, then sell it at any station.
+
+**Oxygen drains much faster outside the ship** — about 1.6× on a world with an
+atmosphere and 3.2× on an airless one. Watch the bar. Running out starts eating
+your hull. Your ship projects a blue beacon visible from anywhere on the map;
+walk back to it and press `L` to launch.
+
+Gas giants have no solid surface and cannot be landed on.
+
+The surface is shared: other pilots who land on the same planet appear and
+move around in real time.
+
+### A note on the terrain
+
+Heights come from `shared/terrain.js`, which both the client (mesh generation
+and walking collision) and the server (movement validation) import. There is
+deliberately only one copy of the maths — an earlier version of this project
+generated asteroid fields separately on each side, they drifted apart, and
+players got yanked backwards through rocks the server didn't know existed.
+Terrain is far less forgiving of that, so if you change the noise, both sides
+change together by construction.
 
 ### Flight model
 

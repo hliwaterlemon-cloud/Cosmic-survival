@@ -36,12 +36,19 @@ export class HUD {
     const s = this.state.self;
     if (!s) return;
     const sys = this.state.galaxy.find((x) => x.id === s.systemId);
-    document.getElementById('hud-system').textContent = sys?.name || '—';
+    const planet = s.landedOn ? sys?.planets.find((p) => p.id === s.landedOn) : null;
+    document.getElementById('hud-system').textContent = planet
+      ? `${sys?.name || '—'} · ${planet.biome.toUpperCase()}`
+      : (sys?.name || '—');
     document.getElementById('hud-ship').textContent = this.state.constants.SHIPS[s.ship]?.name || s.ship;
     document.getElementById('hud-credits').textContent = `${Math.floor(s.credits).toLocaleString()} ¢`;
     const cargoUsed = Object.values(s.cargo || {}).reduce((a, b) => a + b, 0);
     document.getElementById('hud-cargo').textContent = `Cargo ${cargoUsed} / ${s.maxCargo}`;
-    document.getElementById('hud-status').textContent = s.docked ? 'DOCKED' : (s.warping ? 'WARPING' : 'IN FLIGHT');
+    document.getElementById('hud-status').textContent =
+      s.landedOn ? 'ON FOOT — SURFACE'
+      : s.docked ? 'DOCKED'
+      : s.warping ? 'WARPING'
+      : 'IN FLIGHT';
 
     const bar = (id, val, max) => {
       const pct = Math.max(0, Math.min(100, (val / Math.max(1, max)) * 100));
@@ -58,10 +65,16 @@ export class HUD {
   tick(dt) {
     const ship = this.state.ship;
     if (!ship || !ship.state) return;
-    const vel = ship.state.vel;
-    const speed = Math.round(Math.hypot(vel.x, vel.y, vel.z));
+
+    // On a planet the interesting figures are the avatar's, not the ship's.
+    const onSurface = this.state.mode === 'surface';
+    const av = this.state.avatar;
+    const speed = onSurface
+      ? Math.round(av?.speed || 0)
+      : Math.round(Math.hypot(ship.state.vel.x, ship.state.vel.y, ship.state.vel.z));
+    const p = onSurface ? (av?.pos || { x: 0, y: 0, z: 0 }) : ship.state.pos;
+
     document.getElementById('hud-speed').textContent = speed + ' m/s';
-    const p = ship.state.pos;
     document.getElementById('hud-pos').textContent = `${Math.round(p.x)}, ${Math.round(p.y)}, ${Math.round(p.z)}`;
     document.getElementById('hud-pilots').textContent = this.state.players.size + 1;
 
