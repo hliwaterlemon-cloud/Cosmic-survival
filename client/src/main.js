@@ -109,6 +109,7 @@ function handleMessage(msg) {
       break;
     case 'self':
       state.self = msg.self;
+      state.ship?.noteServerMessage(msg.ct);
       if (!state.self.alive) deadEl.classList.add('active');
       state.hud.refresh();
       state.marketUI.refreshIfOpen();

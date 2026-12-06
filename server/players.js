@@ -1,6 +1,7 @@
 // Player session state. Each connected WebSocket binds to one player record.
 import { SHIPS, DRAIN, WEAPONS, STATION, NET } from '../shared/constants.js';
 import { loadPlayer, savePlayer } from './persistence.js';
+import { beltsForSystem } from './asteroid-field.js';
 
 export function createPlayer(id, name, galaxy) {
   const saved = loadPlayer(name);
@@ -106,7 +107,7 @@ function quatRotateVec(q, v) {
   ];
 }
 
-export function stepPlayerPhysics(player, dt) {
+export function stepPlayerPhysics(player, dt, system) {
   const stats = shipStats(player);
   const s = player.state;
   if (!player.alive) return;
@@ -167,6 +168,15 @@ export function stepPlayerPhysics(player, dt) {
   s.pos[0] += s.vel[0] * dt;
   s.pos[1] += s.vel[1] * dt;
   s.pos[2] += s.vel[2] * dt;
+
+  // Asteroid collision, resolved the same way the client does it. Keeping
+  // these in agreement is what stops the client from being yanked backwards
+  // every time it rounds a rock the server didn't know about.
+  if (system) {
+    for (const belt of beltsForSystem(system)) {
+      if (belt.isNear(s.pos)) belt.collide(s.pos, s.vel);
+    }
+  }
 }
 
 export function stepSurvival(player, dt) {

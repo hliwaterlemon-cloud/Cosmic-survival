@@ -5,6 +5,15 @@ import * as THREE from 'three';
 const _qTmp = new THREE.Quaternion();
 const _vTmp = new THREE.Vector3();
 const _vTmp2 = new THREE.Vector3();
+const _vTmp3 = new THREE.Vector3();
+
+// How far the client may drift from the latency-compensated server position
+// before we stop gently correcting and start hauling it back hard. Generous,
+// because a hard yank is far more jarring than a few metres of error.
+const SOFT_CORRECT_RANGE = 600;
+// Beyond this something is genuinely wrong (teleport, long stall, packet
+// loss) and an instant correction is less confusing than a long slide.
+const HARD_SNAP_RANGE = 3000;
 
 export class ShipController {
   constructor(state) {
@@ -20,6 +29,10 @@ export class ShipController {
     this._nextInputSend = 0;
     this._lastTargetSend = null;
     this._lastMineSend = 0;
+    // Round-trip time estimate, smoothed. Starts pessimistic so the first
+    // few corrections are gentle rather than violent.
+    this.rttMs = 150;
+    this.lastCorrectionError = 0;
   }
 
   initSelf(self) {
@@ -28,6 +41,15 @@ export class ShipController {
     this.state.vel.set(self.vel?.[0] || 0, self.vel?.[1] || 0, self.vel?.[2] || 0);
     const q = self.quat || [0, 0, 0, 1];
     this.state.quat.set(q[0], q[1], q[2], q[3]);
+  }
+
+  // Called from main.js whenever a 'self' message lands, so RTT tracks the
+  // real connection rather than a guess.
+  noteServerMessage(ct) {
+    if (typeof ct !== 'number') return;
+    const sample = performance.now() - ct;
+    if (sample < 0 || sample > 5000) return;        // clock weirdness, ignore
+    this.rttMs = this.rttMs * 0.85 + sample * 0.15; // smooth
   }
 
   update(dt) {
@@ -79,6 +101,7 @@ export class ShipController {
       this._nextInputSend = now;
       this.appRef.net.send({
         type: 'input',
+        ct: performance.now(),     // echoed back by the server for RTT timing
         input: {
           throttle: input.throttle,
           yaw: input.yaw, pitch: input.pitch, roll: input.roll,
@@ -104,10 +127,34 @@ export class ShipController {
       }
     }
 
-    // Server-authoritative snap: if server-reported self position drifts too far from our prediction, pull back.
+    // --- Reconcile with the server ---------------------------------------
+    // The server's reported position is already stale by roughly one RTT by
+    // the time it reaches us, so comparing against it raw guarantees a
+    // mismatch that grows with speed: at 374 m/s (afterburner) a 150ms round
+    // trip is ~56 units of pure lag, nothing to do with a real desync.
+    // Extrapolate the server state forward by that lag before comparing, then
+    // ease toward it instead of snapping.
     const sp = this.self.pos;
-    const drift = _vTmp2.set(sp[0], sp[1], sp[2]).distanceTo(this.state.pos);
-    if (drift > 120) this.state.pos.set(sp[0], sp[1], sp[2]);
+    const sv = this.self.vel || [0, 0, 0];
+    const lagSec = Math.min(0.5, this.rttMs / 1000);
+    _vTmp2.set(sp[0], sp[1], sp[2]).addScaledVector(_vTmp3.set(sv[0], sv[1], sv[2]), lagSec);
+
+    const error = _vTmp2.distanceTo(this.state.pos);
+    this.lastCorrectionError = error;
+
+    if (error > HARD_SNAP_RANGE) {
+      // Genuine discontinuity - take the server's word for it.
+      this.state.pos.copy(_vTmp2);
+      this.state.vel.set(sv[0], sv[1], sv[2]);
+    } else if (error > SOFT_CORRECT_RANGE) {
+      // Drifting badly. Close the gap briskly but still over several frames
+      // so it reads as a glide, not a yank.
+      this.state.pos.lerp(_vTmp2, Math.min(1, 3.0 * dt));
+    } else if (error > 1) {
+      // Normal operation. A slow continuous nudge, invisible in motion,
+      // which keeps the client anchored without ever stealing control.
+      this.state.pos.lerp(_vTmp2, Math.min(1, 0.9 * dt));
+    }
 
     // Warp overlay FX.
     if (this.self.warping) this.warpFXAmount = Math.min(1, this.warpFXAmount + dt * 2);

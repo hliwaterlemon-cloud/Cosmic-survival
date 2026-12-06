@@ -65,6 +65,17 @@ export class HUD {
     document.getElementById('hud-pos').textContent = `${Math.round(p.x)}, ${Math.round(p.y)}, ${Math.round(p.z)}`;
     document.getElementById('hud-pilots').textContent = this.state.players.size + 1;
 
+    // Ping, plus how far local prediction currently sits from the server.
+    // If drift stays small the flight is smooth; a large sustained number
+    // means client and server physics have genuinely diverged.
+    const pingEl = document.getElementById('hud-ping');
+    if (pingEl) {
+      const rtt = Math.round(ship.rttMs || 0);
+      const drift = Math.round(ship.lastCorrectionError || 0);
+      pingEl.textContent = `${rtt} ms · ${drift} m`;
+      pingEl.style.color = rtt > 300 ? '#ff5a5a' : rtt > 150 ? '#f6c46a' : '#52f0a8';
+    }
+
     // Target info.
     const tid = this.state.self?.targetId;
     const tinfo = document.getElementById('target-info');

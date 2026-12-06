@@ -144,6 +144,9 @@ wss.on('connection', (ws) => {
     switch (msg.type) {
       case 'input':
         applyInput(player, msg.input || {});
+        // Echoed back in the next 'self' so the client can measure round-trip
+        // time and compensate for how stale our position report is.
+        if (typeof msg.ct === 'number') player.lastClientTime = msg.ct;
         break;
       case 'fire':
         tryFire(player, msg.weapon);
@@ -495,7 +498,7 @@ setInterval(() => {
       p.input.throttle = 0;
       p.input.afterburner = false;
     }
-    stepPlayerPhysics(p, dt);
+    stepPlayerPhysics(p, dt, findSystem(galaxy, p.state.systemId));
     stepSurvival(p, dt);
     clampDockingWindow(p, galaxy);
 
@@ -560,8 +563,9 @@ setInterval(() => {
     };
     for (const p of list) {
       send(p.socket, snapshot);
-      // Private self update (resources).
-      send(p.socket, { type: 'self', self: serializePlayer(p, true) });
+      // Private self update (resources), carrying the client timestamp we last
+      // saw so the client can work out round-trip time.
+      send(p.socket, { type: 'self', self: serializePlayer(p, true), ct: p.lastClientTime });
     }
   }
 }, 1000 / BROADCAST_RATE);
