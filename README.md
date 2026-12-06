@@ -1,1 +1,107 @@
-# Cosmic-survival
+# COSMIC FRONTIER — a 3D multiplayer space survival sandbox
+
+A browser-based cosmic MMO sandbox in the spirit of EVE Online and Galactic
+Frontier: fly, fight, mine, trade, survive, warp between star systems. Authoritative
+Node WebSocket server with JSON persistence; three.js client with a volumetric
+nebula, real-time hull reflections, dense asteroid fields, and planets with
+atmospheric scattering.
+
+## Features
+
+- **Online multiplayer** — authoritative Node server, WebSocket, real players share one galaxy
+- **50+ procedurally generated star systems** connected by a warp network
+- **Four life-support resources** (oxygen, fuel, hull, reactor heat) that drain and must be managed
+- **Mining + trading** — eight ore types, a dynamic market that moves with supply/demand
+- **Ship combat** — plasma lasers, homing missiles, shields, 6DOF flight with afterburner
+- **Ship upgrades** — hull, cargo, scanner, warp coil, weapon tiers, three ship chassis
+- **Persistence** — every player's ship, cargo, credits and discovered systems saved to disk
+
+### Graphics (built to melt a 5090)
+
+- **Raymarched volumetric nebula** with god-rays from the local star
+- **Screen-space reflections + per-system cubemap** so chromed hulls mirror the nebula
+- **Thousands of instanced asteroids** with per-rock physics, rotation, and cascaded shadows
+- **Atmospheric scattering on planets** (Rayleigh + Mie), cloud layer, surface detail from orbit
+- **HDR pipeline**, ACES tonemap, bloom, SMAA, star streaks, warp tunnel effect
+
+## Run it
+
+Requires Node 20+.
+
+```bash
+cd server
+npm install
+npm start
+```
+
+Then open http://localhost:8080 in a modern browser (Chrome/Edge/Firefox).
+Share the URL with friends on your LAN, or tunnel it with ngrok / cloudflared
+for internet multiplayer.
+
+## Controls
+
+| Key           | Action                                 |
+|---------------|----------------------------------------|
+| `W / S`       | Throttle up / down                     |
+| `A / D`       | Yaw left / right                       |
+| `Q / E`       | Roll left / right                      |
+| Mouse         | Pitch & yaw (hold right mouse to look) |
+| `Shift`       | Afterburner                            |
+| `Space`       | Fire primary (plasma lasers)           |
+| `F`           | Fire secondary (missile — needs lock)  |
+| `R`           | Mining laser (when near an asteroid)   |
+| `T`           | Target nearest hostile                 |
+| `G`           | Deploy / retract scanner               |
+| `M`           | Galaxy map                             |
+| `B`           | Station market (when docked)           |
+| `J`           | Warp jump (needs target system)        |
+| `Tab`         | Scoreboard / online players            |
+| `Enter`       | Chat                                   |
+| `Esc`         | Menu                                   |
+| `1-5`         | Graphics preset (potato → godlike)     |
+
+## Graphics presets
+
+The default is **ULTRA**. Press `5` for **GODLIKE** to enable 16-sample
+volumetric raymarching, 4096² cascaded shadows, SSR at full resolution, and
+2x supersampled bloom. A 5090 will be busy; your laptop will not.
+
+Press `1` for potato mode (no volumetrics, no shadows, no SSR) if you need to
+test on weaker hardware.
+
+## Project layout
+
+```
+cosmic-survival/
+├── server/
+│   ├── index.js            # HTTP + WebSocket entry
+│   ├── world.js            # Galaxy + system simulation
+│   ├── players.js          # Player session state
+│   ├── combat.js           # Damage, projectiles
+│   ├── economy.js          # Market prices
+│   ├── persistence.js      # JSON save/load
+│   └── package.json
+├── shared/
+│   └── constants.js        # Shared config between client & server
+├── client/
+│   ├── public/
+│   │   └── index.html      # Entry HTML + importmap
+│   └── src/
+│       ├── main.js         # Boot
+│       ├── render/         # Renderer, nebula, planets, asteroids, reflections
+│       ├── game/           # Ship, combat, mining, warp, survival
+│       ├── ui/             # HUD, map, market, chat
+│       └── net/            # WebSocket client
+└── saves/                  # Created at runtime
+```
+
+## Design notes
+
+The server owns the truth. Clients predict movement locally for smoothness, but
+the server resolves hits, resource drain, trades, and state transitions. Only
+things that need to be shared cross the wire (positions at 20 Hz, events on
+change). Everything else (nebula rendering, asteroid instancing, atmospheric
+scattering) is client-side eye candy.
+
+Credits start at 500. Starter ship is the **Hummingbird** — fragile, fast,
+tiny cargo bay. Grind to an **Orca** (hauler) or **Dragon** (combat frigate).

@@ -1,0 +1,22 @@
+# Render blueprint — https://render.com
+# Connect your GitHub repo in Render's dashboard ("New +" → "Blueprint"),
+# point it at this repo, and Render reads this file to provision everything.
+services:
+  - type: web
+    name: cosmic-frontier
+    runtime: node
+    plan: free                 # upgrade to "starter" ($7/mo) for always-on + disk
+    rootDir: server            # all build/start commands run from ./server
+    buildCommand: npm install
+    startCommand: node index.js
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: 20
+      # NODE_ENV defaults to production on Render; no need to set.
+    # To enable persistent player saves across restarts (free tier wipes disk
+    # between spin-downs), uncomment below and upgrade to the Starter plan ($7/mo):
+    # disk:
+    #   name: cosmic-saves
+    #   mountPath: /opt/render/project/src/saves
+    #   sizeGB: 1

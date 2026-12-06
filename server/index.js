@@ -79,8 +79,9 @@ const httpServer = http.createServer((req, res) => {
 });
 
 const PORT = process.env.PORT || 8080;
-httpServer.listen(PORT, () => {
-  console.log(`[http]  listening on http://localhost:${PORT}`);
+// Bind to 0.0.0.0 so platforms like Render / Fly / Railway can reach us.
+httpServer.listen(PORT, '0.0.0.0', () => {
+  console.log(`[http]  listening on 0.0.0.0:${PORT}`);
 });
 
 // -------- WebSocket server --------
