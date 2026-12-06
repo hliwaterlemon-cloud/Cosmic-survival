@@ -43,22 +43,38 @@ for internet multiplayer.
 | Key           | Action                                 |
 |---------------|----------------------------------------|
 | `W / S`       | Throttle up / down                     |
+| `X`           | Cut throttle to zero                   |
 | `A / D`       | Yaw left / right                       |
 | `Q / E`       | Roll left / right                      |
-| Mouse         | Pitch & yaw (hold right mouse to look) |
+| Mouse         | Pitch & yaw (click once to capture)    |
+| Mouse wheel   | Throttle                               |
 | `Shift`       | Afterburner                            |
 | `Space`       | Fire primary (plasma lasers)           |
 | `F`           | Fire secondary (missile — needs lock)  |
 | `R`           | Mining laser (when near an asteroid)   |
 | `T`           | Target nearest hostile                 |
-| `G`           | Deploy / retract scanner               |
 | `M`           | Galaxy map                             |
 | `B`           | Station market (when docked)           |
 | `J`           | Warp jump (needs target system)        |
-| `Tab`         | Scoreboard / online players            |
 | `Enter`       | Chat                                   |
-| `Esc`         | Menu                                   |
+| `Esc`         | Close any window                       |
 | `1-5`         | Graphics preset (potato → godlike)     |
+| `Z`           | Toggle flight assist                   |
+| `Shift+Y`     | Invert yaw                             |
+| `Shift+P`     | Invert pitch                           |
+
+### Flight model
+
+**Flight assist is on by default** (`Z` toggles it). With it on, your momentum
+steers toward wherever the nose is pointing, so the ship flies where you aim
+it — the arcade feel most space shooters use.
+
+Turn it off for Newtonian flight: thrust changes velocity, but nothing else
+does, so you keep drifting along your old heading after a turn. Useful for
+strafing a target while facing it; disorienting if you aren't expecting it.
+
+Yaw and pitch can each be inverted independently (`Shift+Y`, `Shift+P`) and
+your choice is saved in the browser.
 
 ## Graphics presets
 

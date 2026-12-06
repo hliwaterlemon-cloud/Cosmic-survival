@@ -71,6 +71,7 @@ export function applyInput(player, input) {
   player.input.firePrimary = !!input.firePrimary;
   player.input.fireSecondary = !!input.fireSecondary;
   player.input.mining = !!input.mining;
+  player.input.flightAssist = input.flightAssist !== false;
   if (input.targetId !== undefined) player.state.targetId = input.targetId;
 }
 
@@ -115,11 +116,14 @@ export function stepPlayerPhysics(player, dt) {
     return;
   }
 
-  // Rotation integration
+  // Rotation integration. Sign conventions must match the client
+  // (game/input.js and game/ship.js): yaw > 0 => right, pitch > 0 => nose up,
+  // roll > 0 => roll right. Rotation about +Y by a positive angle swings the
+  // nose LEFT in a right-handed space, so yaw and roll are negated here.
   const rate = stats.agility;
-  const yawQ   = quatFromAxisAngle([0, 1, 0], player.input.yaw   * rate * dt);
-  const pitchQ = quatFromAxisAngle([1, 0, 0], player.input.pitch * rate * dt);
-  const rollQ  = quatFromAxisAngle([0, 0, 1], player.input.roll  * rate * dt);
+  const yawQ   = quatFromAxisAngle([0, 1, 0], -player.input.yaw   * rate * dt);
+  const pitchQ = quatFromAxisAngle([1, 0, 0],  player.input.pitch * rate * dt);
+  const rollQ  = quatFromAxisAngle([0, 0, 1], -player.input.roll  * rate * dt);
   let q = quatMul(s.quat, yawQ);
   q = quatMul(q, pitchQ);
   q = quatMul(q, rollQ);
@@ -139,6 +143,19 @@ export function stepPlayerPhysics(player, dt) {
   if (speed > maxSpeed) {
     const k = maxSpeed / speed;
     s.vel[0] *= k; s.vel[1] *= k; s.vel[2] *= k;
+  }
+
+  // Flight assist: steer existing momentum toward where the nose points, so
+  // the ship flies where it is aimed instead of drifting along its old
+  // heading after a turn. Mirrors the client's prediction in game/ship.js.
+  if (player.input.flightAssist !== false) {
+    const sp = Math.hypot(s.vel[0], s.vel[1], s.vel[2]);
+    if (sp > 0.5) {
+      const k = Math.min(1, 2.5 * dt);
+      s.vel[0] += (forward[0] * sp - s.vel[0]) * k;
+      s.vel[1] += (forward[1] * sp - s.vel[1]) * k;
+      s.vel[2] += (forward[2] * sp - s.vel[2]) * k;
+    }
   }
 
   // Drag (very slight — space is mostly empty, but we need some feel)

@@ -37,11 +37,14 @@ export class ShipController {
 
     // Local prediction — mirror server physics approximately for smoothness.
     const stats = this.appRef.constants.SHIPS[this.self.ship];
-    // Rotate.
+    // Rotate. Sign conventions must match game/input.js and server/players.js:
+    //   yaw > 0 => right, pitch > 0 => nose up, roll > 0 => roll right.
+    // Rotating about +Y by a POSITIVE angle swings the nose LEFT in three.js's
+    // right-handed space, so yaw is negated here.
     const rate = stats.agility;
-    const yaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), input.yaw * rate * dt);
+    const yaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -input.yaw * rate * dt);
     const pitch = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), input.pitch * rate * dt);
-    const roll = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), input.roll * rate * dt);
+    const roll = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -input.roll * rate * dt);
     this.state.quat.multiply(yaw).multiply(pitch).multiply(roll).normalize();
 
     // Thrust.
@@ -52,6 +55,18 @@ export class ShipController {
     // Cap.
     const maxSpeed = stats.maxSpeed * (input.afterburner ? 1.7 : 1);
     if (this.state.vel.length() > maxSpeed) this.state.vel.setLength(maxSpeed);
+
+    // Flight assist: steer existing momentum toward where the nose points.
+    // Without this, space's near-zero drag means you keep drifting along your
+    // old heading after turning — which reads as "forward moves me backwards".
+    if (input.flightAssist !== false) {
+      const speed = this.state.vel.length();
+      if (speed > 0.5) {
+        _vTmp2.copy(forward).multiplyScalar(speed);
+        this.state.vel.lerp(_vTmp2, Math.min(1, 2.5 * dt));
+      }
+    }
+
     // Drag.
     this.state.vel.multiplyScalar(1 - 0.02 * dt);
 
@@ -71,6 +86,7 @@ export class ShipController {
           firePrimary: input.firePrimary,
           fireSecondary: input.fireSecondary,
           mining: input.mining,
+          flightAssist: input.flightAssist,
           targetId: this.appRef.self?.targetId || null,
         },
       });

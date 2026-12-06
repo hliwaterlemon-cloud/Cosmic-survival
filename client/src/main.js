@@ -55,6 +55,14 @@ respawnBtn.addEventListener('click', () => {
 async function start(name) {
   state.renderer = new Renderer(document.getElementById('game'));
   state.input = new Input(state.renderer.domElement);
+  state.input.onPrefChange = (pref, value) => {
+    const label = {
+      flightAssist: 'FLIGHT ASSIST',
+      invertYaw: 'INVERT YAW',
+      invertPitch: 'INVERT PITCH',
+    }[pref] || pref.toUpperCase();
+    showToast(`${label} ${value ? 'ON' : 'OFF'}`);
+  };
   state.hud = new HUD(state);
   state.mapUI = new MapUI(state);
   state.marketUI = new MarketUI(state);
@@ -78,7 +86,7 @@ async function start(name) {
     if (idx) {
       state.quality = idx;
       setQuality(idx, state.renderer, state.scene);
-      showToast(idx);
+      showToast(idx, 'GRAPHICS');
     }
   });
 
@@ -200,9 +208,9 @@ function loop(now) {
   requestAnimationFrame(loop);
 }
 
-function showToast(text) {
+function showToast(text, prefix = '') {
   const t = document.getElementById('quality-toast');
-  t.textContent = `GRAPHICS — ${text}`;
+  t.textContent = prefix ? `${prefix} — ${text}` : text;
   t.classList.add('show');
   clearTimeout(showToast._timer);
   showToast._timer = setTimeout(() => t.classList.remove('show'), 1500);
