@@ -8,6 +8,7 @@ import { HUD } from './ui/hud.js';
 import { MapUI } from './ui/map.js';
 import { MarketUI } from './ui/market.js';
 import { ChatUI } from './ui/chat.js';
+import { NavHUD } from './ui/navhud.js';
 import { ShipController } from './game/ship.js';
 import { SurfaceScene } from './render/surface-scene.js';
 import { Avatar } from './game/avatar.js';
@@ -76,6 +77,7 @@ async function start(name) {
   state.mapUI = new MapUI(state);
   state.marketUI = new MarketUI(state);
   state.chatUI = new ChatUI(state);
+  state.navHUD = new NavHUD(state);
   state.ship = new ShipController(state);
   state.avatar = new Avatar(state);
 
@@ -321,6 +323,7 @@ function loop(now) {
     }
     state.renderer.render(state.scene);
     state.hud.tick(dt);
+    state.navHUD.update();
     updatePrompt();
   }
 
@@ -335,13 +338,19 @@ function updateLandTarget() {
   const sys = findSystem(state.self.systemId);
   if (!sys) { state.landTarget = null; state.dockTarget = null; return; }
   const p = state.ship.state.pos;
+  // Track the nearest landable planet at ANY range, and separately whether it
+  // is close enough to actually land. Previously only in-range planets were
+  // tracked, so outside ~900m the player got no guidance at all.
   let best = null; let bestD = Infinity;
   for (const planet of sys.planets) {
     if (!isLandable(planet)) continue;
     const d = Math.hypot(p.x - planet.pos[0], p.y - planet.pos[1], p.z - planet.pos[2]);
-    if (d < planet.radius + LANDING_ALTITUDE && d < bestD) { bestD = d; best = planet; }
+    if (d < bestD) { bestD = d; best = planet; }
   }
-  state.landTarget = best;
+  state.nearestLandable = best;
+  state.nearestLandableDist = bestD;
+  const inRange = best && bestD < best.radius + LANDING_ALTITUDE;
+  state.landTarget = inRange ? best : null;
   state.landTargetDist = bestD;
 
   // Nearest station, so the player can be told how to dock. Docking itself is
@@ -388,6 +397,11 @@ function updatePrompt() {
     } else {
       text = 'DOCKING…';
     }
+  } else if (state.nearestLandable) {
+    // Approach guidance. Fly toward the green ◉ marker.
+    const altitude = state.nearestLandableDist - state.nearestLandable.radius;
+    const km = altitude > 1000 ? `${(altitude / 1000).toFixed(1)} km` : `${Math.round(altitude)} m`;
+    text = `${state.nearestLandable.biome.toUpperCase()} WORLD &nbsp;·&nbsp; ${km} to surface &nbsp;·&nbsp; close to ${LANDING_ALTITUDE} m to land`;
   }
   el.innerHTML = text;
   el.style.opacity = text ? '1' : '0';

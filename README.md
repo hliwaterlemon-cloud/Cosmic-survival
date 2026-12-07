@@ -75,10 +75,30 @@ for internet multiplayer.
 | `E`           | Harvest a mineral deposit              |
 | `L`           | Board your ship and launch (stand near it) |
 
+## Finding your way around
+
+Everything worth flying to is marked on screen with its distance:
+
+| Marker | Meaning |
+|--------|---------|
+| green `◉` | planet you can land on |
+| grey `○` | gas giant — no solid surface |
+| blue `▣` | station — dock here to trade, refuel and warp |
+| gold `◆` | asteroid belt — mine here |
+| red `✦` | another pilot |
+
+Markers for things behind you or off the edge of the screen pin to the screen
+border with a short label and distance, so you can always tell which way to
+turn. The strip along the bottom is a heading compass.
+
+The prompt above the compass always tells you what you can do right now and
+what is stopping you — how far you are from a planet's surface, what speed you
+need to be under to dock, which key to press.
+
 ## Planetary landing
 
-Fly within ~900 m of a solid planet and slow to under 60 m/s — a prompt
-appears. Press `L` to set down.
+Fly toward a green `◉` marker, get within ~900 m of the surface and slow to
+under 60 m/s — the prompt turns into `[L] LAND`. Press `L` to set down.
 
 On the surface you can walk, sprint and jump across procedurally generated
 terrain that matches the biome you saw from orbit. Gravity scales with the
