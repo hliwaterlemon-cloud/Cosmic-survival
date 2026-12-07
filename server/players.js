@@ -14,7 +14,13 @@ export function createPlayer(id, name, galaxy) {
   const defaultStart = defaultStation
     ? [defaultStation.pos[0] + 200, defaultStation.pos[1] + 30, defaultStation.pos[2] + 200]
     : [1500, 60, 1500];
-  const start = saved?.state?.pos || defaultStart;
+  let start = saved?.state?.pos || defaultStart;
+  // If they logged out standing on a planet, put them back in orbit above it
+  // rather than inside the planet's collision volume.
+  if (saved?.state?.landedOn) {
+    const planet = sys?.planets?.find((p) => p.id === saved.state.landedOn);
+    if (planet) start = [planet.pos[0], planet.pos[1] + planet.radius + 500, planet.pos[2]];
+  }
   return {
     id,
     name,
@@ -43,7 +49,11 @@ export function createPlayer(id, name, galaxy) {
       warpTarget: null,
       warpProgress: 0,
       // --- planetary surface ---
-      landedOn: saved?.state?.landedOn || null,   // planet id, or null when in space
+      // Deliberately NOT restored from the save. The welcome handshake builds
+      // a space scene on the client, so reconnecting mid-walk would leave the
+      // server thinking you're on a planet while you fly an invisible ship.
+      // Logging back in puts you in your ship, in orbit (see orbitOnLoad below).
+      landedOn: null,
       surfacePos: saved?.state?.surfacePos || [0, 0, 0],
       surfaceYaw: 0,
       shipLandingPos: [0, 0, 0],                  // where the ship is parked

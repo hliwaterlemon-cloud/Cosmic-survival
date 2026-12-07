@@ -47,12 +47,15 @@ export function surfaceFor(planet) {
     let ore = pool[Math.floor(rng() * pool.length)];
     if (ORES[ore] && rng() > ORES[ore].rarity * 3.5) ore = pool[0];
 
+    const capacity = 6 + Math.floor(rng() * 14);
     deposits.push({
       id: `dep-${planet.id}-${deposits.length}`,
       pos: [x, y, z],
       ore,
       // How many units remain before it is mined out.
-      remaining: 6 + Math.floor(rng() * 14),
+      remaining: capacity,
+      // Regrowth ceiling — a deposit never exceeds what it started with.
+      capacity,
       size: 2.2 + rng() * 3.0,
     });
   }
@@ -90,11 +93,30 @@ export function harvestDeposit(planet, depositId, playerPos) {
   return dep.ore;
 }
 
-/** Deposits regenerate slowly so a planet is not permanently stripped. */
-export function regenDeposits() {
+// One unit back per deposit per this many seconds. A stripped 12-unit deposit
+// takes about twelve minutes to recover, which keeps a planet worth returning
+// to without making deposits an infinite credit printer.
+const REGEN_INTERVAL_MS = 60000;
+let lastRegen = Date.now();
+
+/**
+ * Deposits regenerate slowly so a planet is not permanently stripped.
+ *
+ * This is driven by elapsed time, not by call count. It is invoked from the
+ * 20Hz server tick, and an earlier version used a per-call probability
+ * (2% per deposit per call) which worked out to 0.4 units per second - a
+ * single harvest grew back in under three seconds and mining was free money.
+ */
+export function regenDeposits(now = Date.now()) {
+  const elapsed = now - lastRegen;
+  if (elapsed < REGEN_INTERVAL_MS) return;
+  const steps = Math.floor(elapsed / REGEN_INTERVAL_MS);
+  lastRegen += steps * REGEN_INTERVAL_MS;
   for (const state of cache.values()) {
     for (const d of state.deposits) {
-      if (d.remaining < 20 && Math.random() < 0.02) d.remaining++;
+      if (d.remaining < d.capacity) {
+        d.remaining = Math.min(d.capacity, d.remaining + steps);
+      }
     }
   }
 }

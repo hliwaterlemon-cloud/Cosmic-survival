@@ -136,8 +136,19 @@ function handleMessage(msg) {
       state.self = msg.self;
       state.ship?.noteServerMessage(msg.ct);
       if (!state.self.alive) deadEl.classList.add('active');
+      // If the server no longer thinks we're on a planet but we're still
+      // rendering one, get back to space. This is the path taken when you die
+      // on a surface (oxygen running out) and respawn — without it the client
+      // stayed stuck in the surface scene with the walking controller active.
+      if (state.mode === 'surface' && !state.self.landedOn && !state.transitioning) {
+        leaveSurface({ self: state.self });
+      }
       state.hud.refresh();
       state.marketUI.refreshIfOpen();
+      break;
+    case 'docked':
+      state.marketUI.updateMarket(msg.market);
+      state.marketUI.stationName = msg.name;
       break;
     case 'snap':
       updateFromSnapshot(msg);
@@ -213,43 +224,62 @@ function handleMessage(msg) {
 
 function enterSurface(msg) {
   state.self = msg.self;
+  state.transitioning = true;
   loadingEl.classList.remove('hidden');
   loadingEl.textContent = `DESCENDING TO ${(msg.planet.biome || 'SURFACE').toUpperCase()} WORLD`;
   // Keep the space scene around so takeoff is instant.
   state.spaceScene = state.scene;
   setTimeout(() => {
-    const sys = findSystem(state.self.systemId);
-    state.surfaceScene = new SurfaceScene(state.renderer, { ...msg, self: state.self }, sys, state.constants);
-    state.scene = state.surfaceScene;
-    state.mode = 'surface';
-    state.avatar.enter(state.surfaceScene.terrain, msg.planet, state.self.surfacePos || [0, 0, 0]);
-    setQuality(state.quality, state.renderer, state.scene);
-    state.renderer.camera._init = false;
-    loadingEl.classList.add('hidden');
-    state.chatUI.systemMessage(`Landed. WASD to walk, SHIFT sprint, SPACE jump, E harvest, L to board your ship.`);
-    state.hud.refresh();
+    try {
+      const sys = findSystem(state.self.systemId);
+      state.surfaceScene = new SurfaceScene(state.renderer, { ...msg, self: state.self }, sys, state.constants);
+      state.scene = state.surfaceScene;
+      state.mode = 'surface';
+      state.avatar.enter(state.surfaceScene.terrain, msg.planet, state.self.surfacePos || [0, 0, 0]);
+      setQuality(state.quality, state.renderer, state.scene);
+      state.renderer.camera._init = false;
+      state.chatUI.systemMessage('Landed. WASD to walk, SHIFT sprint, SPACE jump, E harvest, L to board your ship.');
+      state.hud.refresh();
+    } catch (err) {
+      // Never leave the transition latch stuck — that would wedge every
+      // future scene change, including the one back to space.
+      console.error('surface entry failed', err);
+      state.chatUI.systemMessage('Could not build the surface. Taking off again.');
+      state.net.send({ type: 'takeoff' });
+    } finally {
+      loadingEl.classList.add('hidden');
+      state.transitioning = false;
+    }
   }, 900);
 }
 
 function leaveSurface(msg) {
+  if (state.transitioning) return;
+  state.transitioning = true;
   state.self = msg.self;
   loadingEl.classList.remove('hidden');
   loadingEl.textContent = 'LAUNCHING TO ORBIT';
   setTimeout(() => {
-    state.surfaceScene?.dispose();
-    state.surfaceScene = null;
-    // Rebuild the system scene (the old one may be stale after a long stay).
-    state.scene?.dispose?.();
-    state.scene = new SystemScene(state.renderer, findSystem(state.self.systemId), state.constants);
-    state.spaceScene = state.scene;
-    state.mode = 'space';
-    state.players.clear();
-    state.projectiles.clear();
-    state.ship.initSelf(state.self);
-    state.renderer.camera._init = false;
-    setQuality(state.quality, state.renderer, state.scene);
-    loadingEl.classList.add('hidden');
-    state.hud.refresh();
+    try {
+      state.surfaceScene?.dispose();
+      state.surfaceScene = null;
+      // Rebuild the system scene (the old one may be stale after a long stay).
+      state.scene?.dispose?.();
+      state.scene = new SystemScene(state.renderer, findSystem(state.self.systemId), state.constants);
+      state.spaceScene = state.scene;
+      state.mode = 'space';
+      state.players.clear();
+      state.projectiles.clear();
+      state.ship.initSelf(state.self);
+      state.renderer.camera._init = false;
+      setQuality(state.quality, state.renderer, state.scene);
+      state.hud.refresh();
+    } catch (err) {
+      console.error('return to space failed', err);
+    } finally {
+      loadingEl.classList.add('hidden');
+      state.transitioning = false;
+    }
   }, 900);
 }
 
@@ -303,7 +333,7 @@ const LANDING_SPEED = 60;
 
 function updateLandTarget() {
   const sys = findSystem(state.self.systemId);
-  if (!sys) { state.landTarget = null; return; }
+  if (!sys) { state.landTarget = null; state.dockTarget = null; return; }
   const p = state.ship.state.pos;
   let best = null; let bestD = Infinity;
   for (const planet of sys.planets) {
@@ -313,6 +343,17 @@ function updateLandTarget() {
   }
   state.landTarget = best;
   state.landTargetDist = bestD;
+
+  // Nearest station, so the player can be told how to dock. Docking itself is
+  // automatic on the server once you are close and slow enough, but without
+  // this there was nothing on screen explaining why it wasn't happening.
+  let bs = null; let bsd = Infinity;
+  for (const st of sys.stations) {
+    const d = Math.hypot(p.x - st.pos[0], p.y - st.pos[1], p.z - st.pos[2]);
+    if (d < bsd) { bsd = d; bs = st; }
+  }
+  state.dockTarget = bs;
+  state.dockTargetDist = bsd;
 }
 
 // Contextual prompt at the bottom of the screen.
@@ -326,12 +367,26 @@ function updatePrompt() {
     if (dep) text = `[E] HARVEST ${state.constants.ORES[dep.ore]?.name || dep.ore} &nbsp;·&nbsp; ${dep.remaining} left`;
     else if (shipDist < 45) text = '[L] BOARD SHIP AND LAUNCH';
     else text = `SHIP ${Math.round(shipDist)} m &nbsp;·&nbsp; follow the blue beacon`;
+  } else if (state.self.docked) {
+    text = 'DOCKED &nbsp;·&nbsp; [B] MARKET &nbsp;·&nbsp; [M] MAP TO WARP';
   } else if (state.landTarget) {
     const speed = state.ship.state.vel.length();
     if (speed > LANDING_SPEED) {
       text = `${state.landTarget.biome.toUpperCase()} WORLD IN RANGE &nbsp;·&nbsp; slow to ${LANDING_SPEED} m/s to land (${Math.round(speed)})`;
     } else {
       text = `[L] LAND ON ${state.landTarget.biome.toUpperCase()} WORLD`;
+    }
+  } else if (state.dockTarget && state.dockTargetDist < 1200) {
+    // Docking is automatic, but silently so — tell the player what it needs.
+    const speed = state.ship.state.vel.length();
+    const dist = Math.round(state.dockTargetDist);
+    const DOCK = state.constants.STATION;
+    if (dist > DOCK.dockRange) {
+      text = `${state.dockTarget.name.toUpperCase()} &nbsp;·&nbsp; ${dist} m &nbsp;·&nbsp; approach to dock`;
+    } else if (speed > DOCK.dockSpeed) {
+      text = `DOCKING RANGE &nbsp;·&nbsp; slow to ${DOCK.dockSpeed} m/s (${Math.round(speed)})`;
+    } else {
+      text = 'DOCKING…';
     }
   }
   el.innerHTML = text;

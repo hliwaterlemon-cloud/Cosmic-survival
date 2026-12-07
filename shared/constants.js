@@ -107,8 +107,11 @@ export const NET = {
 };
 
 export const STATION = {
-  dockRange: 140,
-  dockSpeed: 25,           // must be slower than this to dock
+  // At cruise speed (220 m/s) a 140m window is crossed in well under a second,
+  // which made docking feel broken rather than demanding. 260m at 45 m/s is
+  // still a deliberate approach but is actually hittable.
+  dockRange: 260,
+  dockSpeed: 45,           // must be slower than this to dock
   refuelPricePerUnit: 0.6,
   oxygenPricePerUnit: 0.25,
   repairPricePerHull: 2.0,

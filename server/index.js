@@ -335,7 +335,7 @@ function tryWarp(player, targetSystemId) {
   }
   player.state.fuel -= fuelCost;
   player.state.systemId = targetSystemId;
-  player.state.pos = [0, 60, 0];
+  player.state.pos = warpArrivalPoint(findSystem(galaxy, targetSystemId));
   player.state.vel = [0, 0, 0];
   player.state.dockedAt = null;
   player.discoveredSystems.add(targetSystemId);
@@ -556,6 +556,25 @@ function doHarvest(player, depositId) {
   });
 }
 
+/**
+ * Where a ship materialises when it warps into a system.
+ *
+ * This used to be the system origin [0, 60, 0] — which is exactly where the
+ * star sits. Stars have radii of 180-420, so every arrival put the player
+ * blind inside a glowing sphere. Arrive just outside a station instead, which
+ * is both safe and somewhere useful; fall back to a clear orbital radius for
+ * any system without one.
+ */
+function warpArrivalPoint(sys) {
+  if (!sys) return [0, 60, 0];
+  const station = sys.stations?.[0];
+  if (station) {
+    return [station.pos[0] + 320, station.pos[1] + 60, station.pos[2] + 320];
+  }
+  const safeRadius = (sys.starSize || 300) * 3 + 1500;
+  return [safeRadius, 80, 0];
+}
+
 function nearestLandablePlanet(player, sys) {
   let best = null; let bestD = Infinity;
   for (const p of sys.planets) {
@@ -593,13 +612,27 @@ setInterval(() => {
     }
     stepPlayerPhysics(p, dt, findSystem(galaxy, p.state.systemId));
     stepSurvival(p, dt);
+    const wasDocked = p.state.dockedAt;
     clampDockingWindow(p, galaxy);
+    // On the transition into dock, push the station's real market. Without
+    // this the client had no prices until its first trade and showed
+    // generic placeholder values that jumped as soon as you bought anything.
+    if (p.state.dockedAt && p.state.dockedAt !== wasDocked) {
+      const sys = findSystem(galaxy, p.state.systemId);
+      const st = sys && findStation(sys, p.state.dockedAt);
+      if (st) send(p.socket, { type: 'docked', stationId: st.id, name: st.name, market: st.market });
+    }
 
-    // Primary fire (held)
+    // Primary fire (held). Plasma tiers are upgrades, not extra barrels - fire
+    // only the best one owned. Firing all of them at once stacked their damage
+    // AND their heat, so owning Mk I-III overheated the ship in ~3s.
     if (p.input.firePrimary) {
+      let bestKey = null; let bestDamage = -1;
       for (const w of p.weaponLoadout) {
-        if (WEAPONS[w].rate > 2) tryFire(p, w);
+        const def = WEAPONS[w];
+        if (def && def.rate > 2 && def.damage > bestDamage) { bestDamage = def.damage; bestKey = w; }
       }
+      if (bestKey) tryFire(p, bestKey);
     }
     if (p.input.fireSecondary && p.weaponLoadout.includes('missileHoming')) {
       tryFire(p, 'missileHoming');
